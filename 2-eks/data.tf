@@ -4,6 +4,6 @@ data "terraform_remote_state" "network" {
   config = {
     bucket = "quantamvector-infra-statefile-backup-2"
     key    = "quantamvector/1-network/terraform.tfstate"
-    region = "ap-northeast-1"
+    region = "ap-southeast-2"
   }
 }

@@ -22,7 +22,7 @@ This repository provisions a production-ready AWS infrastructure using Terraform
 ## Architecture Overview
 
 ```
-                        AWS Account (us-west-2)
+                        AWS Account (ap-southeast-2)
 
   ┌─────────────────────────────────────────────────────────┐
   │                     VPC: 10.0.0.0/16                    │
@@ -31,18 +31,24 @@ This repository provisions a production-ready AWS infrastructure using Terraform
   │   │  Public Subnet AZ-a │   │  Public Subnet AZ-b │    │
   │   │   10.0.0.0/24       │   │   10.0.1.0/24       │    │
   │   │  [ALB] [NAT GW]     │   │                     │    │
+  │   ├─────────────────────┤   ├─────────────────────┤    │
+  │   │  Public Subnet AZ-c │   │                     │    │
+  │   │   10.0.2.0/24       │   │                     │    │
   │   └─────────────────────┘   └─────────────────────┘    │
   │              |                                          │
   │   ┌─────────────────────┐   ┌─────────────────────┐    │
   │   │  Private Subnet AZ-a│   │  Private Subnet AZ-b│    │
   │   │   10.0.10.0/24      │   │   10.0.11.0/24      │    │
   │   │  [EKS Nodes]        │   │  [EKS Nodes]        │    │
+  │   ├─────────────────────┤   ├─────────────────────┤    │
+  │   │  Private Subnet AZ-c│   │                     │    │
+  │   │   10.0.12.0/24      │   │                     │    │
   │   └─────────────────────┘   └─────────────────────┘    │
   └─────────────────────────────────────────────────────────┘
 
-  S3 Bucket         → itkannadigaru-infra-statefile-backup
-  DynamoDB Table    → itkannadigaru-terraform-locks
-  EKS Cluster       → itkannadigaru
+  S3 Bucket         → quantamvector-infra-statefile-backup-2
+  DynamoDB Table    → quantamvector-terraform-locks
+  EKS Cluster       → quantamvector
 ```
 
 ---
@@ -88,11 +94,11 @@ Creates the remote backend infrastructure that all other layers use to store the
 
 | Resource | Name | Purpose |
 |---|---|---|
-| `aws_s3_bucket` | `itkannadigaru-infra-statefile-backup` | Stores all `.tfstate` files remotely |
+| `aws_s3_bucket` | `quantamvector-infra-statefile-backup-2` | Stores all `.tfstate` files remotely |
 | `aws_s3_bucket_versioning` | same bucket | Keeps history of state — allows rollback |
 | `aws_s3_bucket_server_side_encryption_configuration` | same bucket | Encrypts state files at rest (AES256) |
 | `aws_s3_bucket_public_access_block` | same bucket | Blocks all public access to state files |
-| `aws_dynamodb_table` | `itkannadigaru-terraform-locks` | Prevents concurrent terraform applies |
+| `aws_dynamodb_table` | `quantamvector-terraform-locks` | Prevents concurrent terraform applies |
 
 ### Why This Runs First
 Layers 1 and 2 both declare an S3 backend. The bucket and DynamoDB table **must already exist** before `terraform init` can run on those layers. Bootstrap creates them.
@@ -117,8 +123,8 @@ Creates the VPC and all networking components that the EKS cluster will live ins
 |---|---|
 | `aws_vpc` | Isolated network — CIDR `10.0.0.0/16` |
 | `aws_internet_gateway` | Allows public subnets to reach the internet |
-| `aws_subnet` (public x2) | For ALB and NAT Gateway |
-| `aws_subnet` (private x2) | For EKS worker nodes |
+| `aws_subnet` (public x3) | For ALB and NAT Gateway |
+| `aws_subnet` (private x3) | For EKS worker nodes |
 | `aws_eip` | Static IP assigned to the NAT Gateway |
 | `aws_nat_gateway` | Allows private subnets to reach internet (outbound only) |
 | `aws_route_table` (public) | Routes `0.0.0.0/0` → Internet Gateway |
@@ -130,8 +136,10 @@ Creates the VPC and all networking components that the EKS cluster will live ins
 VPC: 10.0.0.0/16
 ├── Public Subnet AZ-a   10.0.0.0/24    ← ALB, NAT Gateway
 ├── Public Subnet AZ-b   10.0.1.0/24
+├── Public Subnet AZ-c   10.0.2.0/24
 ├── Private Subnet AZ-a  10.0.10.0/24   ← EKS worker nodes
-└── Private Subnet AZ-b  10.0.11.0/24   ← EKS worker nodes
+├── Private Subnet AZ-b  10.0.11.0/24   ← EKS worker nodes
+└── Private Subnet AZ-c  10.0.12.0/24   ← EKS worker nodes
 ```
 
 > EKS nodes are placed in **private subnets** — they are not directly reachable from the internet. The NAT Gateway allows outbound traffic (pulling images, updates) from private subnets.
@@ -143,20 +151,20 @@ Subnets are tagged so the AWS Load Balancer Controller can auto-discover them:
 ```hcl
 # Public subnets
 "kubernetes.io/role/elb"               = "1"
-"kubernetes.io/cluster/itkannadigaru"  = "shared"
+"kubernetes.io/cluster/quantamvector"  = "shared"
 
 # Private subnets
 "kubernetes.io/role/internal-elb"      = "1"
-"kubernetes.io/cluster/itkannadigaru"  = "shared"
+"kubernetes.io/cluster/quantamvector"  = "shared"
 ```
 
 ### Variables
 
 | Variable | Default | Description |
 |---|---|---|
-| `project` | `itkannadigaru` | Used in all resource names and tags |
+| `project` | `quantamvector` | Used in all resource names and tags |
 | `vpc_cidr` | `10.0.0.0/16` | CIDR block for the VPC |
-| `azs` | `["us-west-2a", "us-west-2b"]` | Availability zones to deploy into |
+| `azs` | `["ap-southeast-2a", "ap-southeast-2c", "ap-southeast-2b"]` | Availability zones to deploy into |
 
 ### Outputs
 
@@ -179,34 +187,65 @@ Creates the Kubernetes cluster and managed worker node group inside the network 
 data "terraform_remote_state" "network" {
   backend = "s3"
   config = {
-    bucket = "itkannadigaru-infra-statefile-backup"
-    key    = "itkannadigaru/1-network/terraform.tfstate"
-    region = "us-west-2"
+    bucket = "quantamvector-infra-statefile-backup-2"
+    key    = "quantamvector/1-network/terraform.tfstate"
+    region = "ap-southeast-2"
   }
 }
 ```
 
-This pulls `vpc_id`, `private_subnet_ids`, and `public_subnet_ids` directly from Layer 1's saved state — no hardcoded values needed.
+This pulls `vpc_id` and `private_subnet_ids` directly from Layer 1's saved state — no hardcoded values needed.
 
 ### EKS Cluster Configuration
 
 | Setting | Value | Notes |
 |---|---|---|
-| `cluster_name` | `itkannadigaru` | |
-| `cluster_version` | `1.30` | Kubernetes version |
+| `cluster_name` | `quantamvector` | |
+| `cluster_version` | `1.34` | Extended-support Kubernetes version |
 | `enable_irsa` | `true` | IAM Roles for Service Accounts |
 | `cluster_endpoint_public_access` | `true` | `kubectl` works from your laptop |
 | `cluster_endpoint_private_access` | `true` | Nodes communicate internally |
+| `upgrade_policy.support_type` | `EXTENDED` | Keeps Kubernetes 1.34 in extended support |
+| `enabled_log_types` | API, audit, authenticator, controller manager, scheduler | Sends control-plane logs to CloudWatch |
 
 ### Node Group
 
 | Setting | Value |
 |---|---|
-| Instance type | `c7i-flex.large` |
-| Min size | 1 |
-| Max size | 3 |
-| Desired size | 2 |
+| Instance type | `t3.medium` |
+| Min size | 3 |
+| Max size | 5 |
+| Desired size | 3 |
 | Subnet | Private subnets |
+
+### Managed Add-ons
+
+The configuration manages these core EKS add-ons for Kubernetes 1.34:
+
+| Add-on | Purpose | Kubernetes 1.34 compatibility |
+|---|---|---|
+| `vpc-cni` | Assigns VPC IP addresses to Pods and provides Pod networking | AWS-managed; latest compatible build is selected with `most_recent` |
+| `coredns` | Provides cluster DNS | AWS-managed; latest compatible build is selected with `most_recent` |
+| `kube-proxy` | Maintains node Service networking rules | AWS-managed; latest compatible build is selected with `most_recent` |
+
+Components not added automatically:
+
+- AWS Load Balancer Controller
+- Cluster Autoscaler or Karpenter
+- Metrics Server
+- External DNS
+- EBS CSI or EFS CSI storage drivers
+
+Add these only when the workloads require them. AWS-managed add-ons are preferred over self-managing them.
+
+### Kubernetes 1.34 Notes
+
+- Kubernetes 1.34 is currently in Amazon EKS extended support.
+- Amazon EKS does not release Amazon Linux 2 AMIs for Kubernetes 1.34 or later; use Amazon Linux 2023 or Bottlerocket.
+- Kubernetes 1.34 updates containerd to 2.1.
+- VolumeAttributesClass is GA; workloads or CSI sidecars using the old `storage.k8s.io/v1beta1` API must be upgraded.
+- AppArmor configuration tooling should use `securityContext.appArmorProfile` instead of the deprecated AppArmor annotations.
+- Managed node groups are not updated automatically when the control plane is upgraded; update the node group separately and keep control-plane and node versions aligned.
 
 ### What is IRSA?
 
@@ -223,7 +262,7 @@ This pulls `vpc_id`, `private_subnet_ids`, and `public_subnet_ids` directly from
 | `cluster_name` | EKS cluster name |
 | `cluster_endpoint` | API server endpoint for `kubectl` |
 | `cluster_certificate_authority_data` | Certificate data for authentication |
-| `region` | AWS region (`us-west-2`) |
+| `region` | AWS region (`ap-southeast-2`) |
 
 ---
 
@@ -242,8 +281,8 @@ Storing state in S3 solves all of this.
 
 | Layer | S3 Key |
 |---|---|
-| 1-network | `itkannadigaru/1-network/terraform.tfstate` |
-| 2-eks | `itkannadigaru/2-eks/terraform.tfstate` |
+| 1-network | `quantamvector/1-network/terraform.tfstate` |
+| 2-eks | `quantamvector/2-eks/terraform.tfstate` |
 
 ### Why DynamoDB Locking?
 
@@ -265,7 +304,7 @@ Pipeline Run #2 starts at the same time
 Run #1 finishes → lock released → Run #2 can proceed
 ```
 
-DynamoDB table used across all layers: `itkannadigaru-terraform-locks`
+DynamoDB table used across all layers: `quantamvector-terraform-locks`
 
 ---
 
@@ -407,13 +446,13 @@ Destroy: 0-bootstrap  → removes S3 bucket and DynamoDB last
 
 | Item | Value |
 |---|---|
-| AWS Region | `us-west-2` |
-| Project Name | `itkannadigaru` |
-| EKS Cluster | `itkannadigaru` |
-| Kubernetes Version | `1.30` |
+| AWS Region | `ap-southeast-2` |
+| Project Name | `quantamvector` |
+| EKS Cluster | `quantamvector` |
+| Kubernetes Version | `1.34` |
 | VPC CIDR | `10.0.0.0/16` |
-| Availability Zones | `us-west-2a`, `us-west-2b` |
-| S3 State Bucket | `itkannadigaru-infra-statefile-backup` |
-| DynamoDB Lock Table | `itkannadigaru-terraform-locks` |
-| Node Instance Type | `c7i-flex.large` |
-| Node Count | min: 1, desired: 2, max: 3 |
+| Availability Zones | `ap-southeast-2a`, `ap-southeast-2b`, `ap-southeast-2c` |
+| S3 State Bucket | `quantamvector-infra-statefile-backup-2` |
+| DynamoDB Lock Table | `quantamvector-terraform-locks` |
+| Node Instance Type | `t3.medium` |
+| Node Count | min: 3, desired: 3, max: 5 |

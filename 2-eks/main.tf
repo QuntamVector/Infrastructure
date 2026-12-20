@@ -1,7 +1,6 @@
 locals {
   vpc_id             = data.terraform_remote_state.network.outputs.vpc_id
   private_subnet_ids = data.terraform_remote_state.network.outputs.private_subnet_ids
-  public_subnet_ids  = data.terraform_remote_state.network.outputs.public_subnet_ids
 }
 
 module "eks" {
@@ -22,8 +21,34 @@ module "eks" {
   endpoint_public_access  = true
   endpoint_private_access = true
 
+  # Keep standard and extended support behavior explicit
+  upgrade_policy = {
+    support_type = "EXTENDED"
+  }
+
+  enabled_log_types = [
+    "api",
+    "audit",
+    "authenticator",
+    "controllerManager",
+    "scheduler",
+  ]
+
   # Give the IAM identity running Terraform admin access to the cluster
   enable_cluster_creator_admin_permissions = true
+
+  # Core Amazon EKS managed add-ons
+  addons = {
+    coredns = {
+      most_recent = true
+    }
+    kube-proxy = {
+      most_recent = true
+    }
+    vpc-cni = {
+      most_recent = true
+    }
+  }
 
   # Managed Node Group(s)
   eks_managed_node_groups = {
@@ -36,15 +61,6 @@ module "eks" {
       desired_size = 3
 
       subnet_ids = local.private_subnet_ids
-
-      # Disable custom launch template so remote_access can be used
-      use_custom_launch_template = false
-
-      # SSH access to worker nodes
-      remote_access = {
-        ec2_ssh_key               = var.ssh_key_name
-        source_security_group_ids = []
-      }
     }
   }
 

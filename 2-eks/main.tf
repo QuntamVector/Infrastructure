@@ -1,72 +1,58 @@
+
 locals {
   vpc_id             = data.terraform_remote_state.network.outputs.vpc_id
   private_subnet_ids = data.terraform_remote_state.network.outputs.private_subnet_ids
+  public_subnet_ids  = data.terraform_remote_state.network.outputs.public_subnet_ids
 }
 
 module "eks" {
   source  = "terraform-aws-modules/eks/aws"
-  version = "21.25.0"
+  version = "~> 21.0"
 
-  # EKS Cluster
-  name               = var.project
-  kubernetes_version = var.kubernetes_version
+  name               = "quantamvector"
+  kubernetes_version = "1.34"
 
-  vpc_id     = local.vpc_id
-  subnet_ids = local.private_subnet_ids
+  # Disable IRSA/OIDC provider creation to avoid AWS SCP restriction
+  enable_irsa = false
 
-  # Enable IAM Roles for Service Accounts (IRSA)
-  enable_irsa = true
+  addons = {
+    coredns = {}
 
-  # Cluster Endpoint Access
-  endpoint_public_access  = true
-  endpoint_private_access = true
+    eks-pod-identity-agent = {
+      before_compute = true
+    }
 
-  # Keep standard and extended support behavior explicit
-  upgrade_policy = {
-    support_type = "EXTENDED"
+    kube-proxy = {}
+
+    vpc-cni = {
+      before_compute = true
+    }
   }
 
-  enabled_log_types = [
-    "api",
-    "audit",
-    "authenticator",
-    "controllerManager",
-    "scheduler",
-  ]
+  # Optional
+  endpoint_public_access = true
 
-  # Give the IAM identity running Terraform admin access to the cluster
+  # Adds the current caller identity as a cluster administrator
   enable_cluster_creator_admin_permissions = true
 
-  # Core Amazon EKS managed add-ons
-  addons = {
-    coredns = {
-      most_recent = true
-    }
-    kube-proxy = {
-      most_recent = true
-    }
-    vpc-cni = {
-      most_recent = true
-    }
-  }
+  vpc_id                   = local.vpc_id
+  subnet_ids               = local.private_subnet_ids
+  control_plane_subnet_ids = local.public_subnet_ids
 
-  # Managed Node Group(s)
+  # EKS Managed Node Groups
   eks_managed_node_groups = {
-    default = {
-      name           = "${var.project}-ng"
-      instance_types = ["t3.medium"]
+    example = {
+      ami_type       = "AL2023_x86_64_STANDARD"
+      instance_types = ["m7i-flex.large"]
 
-      min_size     = 3
-      max_size     = 5
-      desired_size = 3
-
-      subnet_ids = local.private_subnet_ids
+      min_size     = 2
+      max_size     = 10
+      desired_size = 2
     }
   }
 
-  # Common Tags
   tags = {
-    Project = var.project
+    Environment = "dev"
+    Terraform   = "true"
   }
 }
-

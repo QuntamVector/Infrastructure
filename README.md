@@ -46,7 +46,7 @@ This repository provisions a production-ready AWS infrastructure using Terraform
   │   └─────────────────────┘   └─────────────────────┘    │
   └─────────────────────────────────────────────────────────┘
 
-  S3 Bucket         → quantamvector-infra-statefile-backup-2
+  S3 Bucket         → quantamsphere-infra
   DynamoDB Table    → quantamvector-terraform-locks
   EKS Cluster       → quantamvector
 ```
@@ -94,7 +94,7 @@ Creates the remote backend infrastructure that all other layers use to store the
 
 | Resource | Name | Purpose |
 |---|---|---|
-| `aws_s3_bucket` | `quantamvector-infra-statefile-backup-2` | Stores all `.tfstate` files remotely |
+| `aws_s3_bucket` | `quantamsphere-infra` | Stores all `.tfstate` files remotely |
 | `aws_s3_bucket_versioning` | same bucket | Keeps history of state — allows rollback |
 | `aws_s3_bucket_server_side_encryption_configuration` | same bucket | Encrypts state files at rest (AES256) |
 | `aws_s3_bucket_public_access_block` | same bucket | Blocks all public access to state files |
@@ -187,7 +187,7 @@ Creates the Kubernetes cluster and managed worker node group inside the network 
 data "terraform_remote_state" "network" {
   backend = "s3"
   config = {
-    bucket = "quantamvector-infra-statefile-backup-2"
+    bucket = "quantamsphere-infra"
     key    = "quantamvector/1-network/terraform.tfstate"
     region = "ap-southeast-2"
   }
@@ -452,7 +452,7 @@ Destroy: 0-bootstrap  → removes S3 bucket and DynamoDB last
 | Kubernetes Version | `1.34` |
 | VPC CIDR | `10.0.0.0/16` |
 | Availability Zones | `ap-southeast-2a`, `ap-southeast-2b`, `ap-southeast-2c` |
-| S3 State Bucket | `quantamvector-infra-statefile-backup-2` |
+| S3 State Bucket | `quantamsphere-infra` |
 | DynamoDB Lock Table | `quantamvector-terraform-locks` |
 | Node Instance Type | `t3.medium` |
 | Node Count | min: 3, desired: 3, max: 5 |

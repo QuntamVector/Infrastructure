@@ -1,6 +1,6 @@
 terraform {
   backend "s3" {
-    bucket         = "quantamvector-infra-statefile-backup-2"
+    bucket         = "quantamsphere-infra"
     key            = "quantamvector/2-eks/terraform.tfstate"
     region         = "ap-southeast-2"
     dynamodb_table = "quantamvector-terraform-locks"
